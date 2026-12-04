@@ -1,0 +1,1434 @@
+--[[ Shadowfax7 Panel v8.2 | ESP + Aimbot humanizado | PC + Mobile ]]
+
+local Players    = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS        = game:GetService("UserInputService")
+local HS         = game:GetService("HttpService")
+local lp         = Players.LocalPlayer
+local mfloor, mmin, mmax, mclamp = math.floor, math.min, math.max, math.clamp
+local function cam() return workspace.CurrentCamera end
+
+local gui
+local conns, DRW = {}, {}
+local bindName = "sfx7aim" .. tostring(math.random(100000, 999999))
+local dead, errCount, lowFps = false, 0, false
+
+if _G.SFX7_CLEAN then pcall(_G.SFX7_CLEAN) end
+_G.SFX7_CLEAN = function()
+    dead = true
+    for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+    for _, d in ipairs(DRW) do pcall(function() d:Remove() end) end
+    pcall(function() RunService:UnbindFromRenderStep(bindName) end)
+    if gui then pcall(function() gui:Destroy() end) end
+end
+
+local function on(sig, fn) local c = sig:Connect(fn); conns[#conns+1] = c return c end
+local function safe(fn)
+    return function(...)
+        local ok, err = pcall(fn, ...)
+        if not ok then errCount += 1; if errCount <= 20 then warn("[sfx7] " .. tostring(err)) end end
+    end
+end
+local hasDrawing = type(Drawing) == "table" or type(Drawing) == "userdata"
+local function dnew(class)
+    if not hasDrawing then return nil end
+    local ok, d = pcall(function() return Drawing.new(class) end)
+    if ok and d then DRW[#DRW+1] = d return d end
+    return nil
+end
+
+local isMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
+local hasMouseMove = type(mousemoverel) == "function"
+local canClick = type(mouse1click) == "function"
+local canFile = type(writefile) == "function" and type(readfile) == "function"
+
+local ACCENT = Color3.fromRGB(0, 255, 170)
+local ACCENT2 = Color3.fromRGB(0, 150, 110)
+local BG, BG2, BG3 = Color3.fromRGB(15,16,18), Color3.fromRGB(26,28,31), Color3.fromRGB(34,37,41)
+local TXT, DIM = Color3.fromRGB(236,239,241), Color3.fromRGB(132,138,144)
+local RED = Color3.fromRGB(255, 90, 90)
+
+local MAXRENDER = 16
+
+local COLORS = {
+    Color3.fromRGB(0,255,170), Color3.fromRGB(255,70,70), Color3.fromRGB(70,150,255),
+    Color3.fromRGB(180,90,255), Color3.fromRGB(255,215,60), Color3.fromRGB(240,240,240),
+}
+local COLOR_NAMES = {"Verde","Vermelho","Azul","Roxo","Amarelo","Branco"}
+
+local CFG = {
+    esp = true, box = true, boxStyle = 1, skel = true, dist = true, tracer = true,
+    nome = false, vida = false, hpText = false, chams = false,
+    espTeam = true, teamColor = false, espMax = 900, colorIdx = 1, rainbow = false, quality = 2,
+    aim = false, aimTeam = true, aimWall = false, aimPred = true, aimPing = false, aimInvis = true,
+    aimToggle = true, aimMethod = 1, part = 1, priority = 1, sticky = true,
+    aimKey = Enum.KeyCode.Q, aimBtnRight = false, onlyTool = true, autoFire = false, fireRate = 8,
+    aimFov = 150, aimMax = 900, aimSmooth = 0.5, legit = true,
+    aimSpeed = 210, aimJitter = 0.12, aimStick = 0.7, aimDelay = 0.12, fovCircle = true, aimLine = true,
+    aimSnap = 0.3, aimLead = 0.06, fireTol = 6,
+    deadzone = 2, humanize = 2, overshoot = true, pauseBeats = true, distSmooth = true,
+    espKey = Enum.KeyCode.F1, panicKey = Enum.KeyCode.F4, methodKey = Enum.KeyCode.F3,
+    showBtns = true, btnSize = 76, opacity = 0.95, watermark = true, ignore = {},
+}
+if not hasMouseMove then CFG.aimMethod = 1 end
+if not canClick then CFG.autoFire = false end
+
+local function rainbowCol() return Color3.fromHSV((os.clock() * 0.35) % 1, 0.85, 1) end
+local function themeCol()
+    if CFG.rainbow then return rainbowCol() end
+    return COLORS[CFG.colorIdx] or ACCENT
+end
+
+local function sameTeam(plr)
+    local a, b = plr.Team, lp.Team
+    return a ~= nil and b ~= nil and a == b
+end
+local function isIgnored(plr)
+    if #CFG.ignore == 0 then return false end
+    local n = plr.Name:lower()
+    local dn = (plr.DisplayName or ""):lower()
+    for i = 1, #CFG.ignore do
+        local k = CFG.ignore[i]
+        if n:find(k, 1, true) or (dn ~= "" and dn:find(k, 1, true)) then return true end
+    end
+    return false
+end
+
+local R15 = {
+    {"Head","UpperTorso"},{"UpperTorso","LowerTorso"},
+    {"UpperTorso","LeftUpperArm"},{"LeftUpperArm","LeftLowerArm"},{"LeftLowerArm","LeftHand"},
+    {"UpperTorso","RightUpperArm"},{"RightUpperArm","RightLowerArm"},{"RightLowerArm","RightHand"},
+    {"LowerTorso","LeftUpperLeg"},{"LeftUpperLeg","LeftLowerLeg"},{"LeftLowerLeg","LeftFoot"},
+    {"LowerTorso","RightUpperLeg"},{"RightUpperLeg","RightLowerLeg"},{"RightLowerLeg","RightFoot"},
+}
+local R6 = {
+    {"Head","Torso"},{"Torso","Left Arm"},{"Torso","Right Arm"},{"Torso","Left Leg"},{"Torso","Right Leg"},
+}
+
+---------------------------------------------------------------- CACHE
+local esp, cache = {}, {}
+
+local function findPart(model, names)
+    if not model then return nil end
+    for _, n in ipairs(names) do
+        local p = model:FindFirstChild(n)
+        if p and p:IsA("BasePart") then return p end
+    end
+    for _, n in ipairs(names) do
+        local p = model:FindFirstChild(n, true)
+        if p and p:IsA("BasePart") then return p end
+    end
+    local count = 0
+    for _, d in ipairs(model:GetDescendants()) do
+        count += 1
+        if count > 300 then break end
+        if d:IsA("BasePart") then
+            local ln = d.Name:lower()
+            for _, n in ipairs(names) do if ln == n then return d end end
+        end
+    end
+    return nil
+end
+
+local function refresh(plr)
+    local c = cache[plr]
+    local char = plr.Character
+    if c and c.char == char then
+        if c.bad then
+            if os.clock() - c.bad < 0.4 then return nil end
+        else
+            return c
+        end
+    end
+    if not char or not char.Parent then cache[plr] = nil return nil end
+    local t = {
+        char = char,
+        hum = char:FindFirstChildOfClass("Humanoid"),
+        root = char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart,
+        head = findPart(char, {"Head", "head", "skull"}),
+        chest = findPart(char, {"UpperTorso", "Torso", "Chest", "Spine", "chest"}),
+        foot = findPart(char, {"LeftFoot", "RightFoot", "Left Leg", "Right Leg", "foot"}),
+    }
+    if not t.root then t.root = findPart(char, {"root", "hip", "hips", "pelvis"}) or t.head end
+    if not (t.root or t.head) then t.bad = os.clock(); cache[plr] = t return nil end
+    cache[plr] = t
+    return t
+end
+
+local function bboxPos(d)
+    local now = os.clock()
+    if d.bpos and d.bat and now - d.bat < 0.5 then return d.bpos end
+    local ok, cf, size = pcall(function() local a, b = d.char:GetBoundingBox() return a, b end)
+    if not ok or not cf or not size then return nil end
+    d.bpos, d.bat = cf.Position + cf.UpVector * (size.Y * 0.2), now
+    return d.bpos
+end
+
+local function isInvisible(d)
+    local p = d.head or d.root
+    if not p then return false end
+    return p.Transparency > 0.85 or p.LocalTransparencyModifier > 0.85
+end
+
+---------------------------------------------------------------- ESP
+local function hide(t)
+    if not t then return end
+    for k, o in pairs(t) do if k ~= "skel" and k ~= "corner" and o and o.Visible then o.Visible = false end end
+    if t.skel then for _, l in ipairs(t.skel) do if l.Visible then l.Visible = false end end end
+    if t.corner then for _, l in ipairs(t.corner) do if l.Visible then l.Visible = false end end end
+end
+
+local function ensure(plr)
+    local t = esp[plr]
+    if t then return t end
+    local box = dnew("Square")
+    if not box then return nil end
+    t = { box = box, nome = dnew("Text"), dist = dnew("Text"), hpText = dnew("Text"),
+          hpBg = dnew("Square"), hpFill = dnew("Square"), tracer = dnew("Line"), skel = {}, corner = {} }
+    box.Thickness = 1; box.Filled = false
+    if t.nome then t.nome.Size = 13; t.nome.Center = true; t.nome.Outline = true end
+    if t.dist then t.dist.Size = 12; t.dist.Center = true; t.dist.Outline = true end
+    if t.hpText then t.hpText.Size = 11; t.hpText.Center = true; t.hpText.Outline = true end
+    if t.hpBg then t.hpBg.Filled = true; t.hpBg.Color = Color3.new(0,0,0) end
+    if t.hpFill then t.hpFill.Filled = true end
+    if t.tracer then t.tracer.Thickness = 1; t.tracer.Transparency = 0.55 end
+    for i = 1, 16 do
+        local l = dnew("Line")
+        if l then l.Thickness = 1; l.Transparency = 0.6; t.skel[i] = l end
+    end
+    for i = 1, 8 do
+        local l = dnew("Line")
+        if l then l.Thickness = 1; t.corner[i] = l end
+    end
+    esp[plr] = t
+    return t
+end
+
+local function clearPlayer(plr)
+    local t = esp[plr]
+    cache[plr] = nil
+    if not t then return end
+    for k, o in pairs(t) do
+        if k == "skel" or k == "corner" then
+            for _, l in ipairs(o) do pcall(function() l:Remove() end) end
+        else
+            pcall(function() o:Remove() end)
+        end
+    end
+    esp[plr] = nil
+end
+local function clearAll()
+    local k = {}
+    for p in pairs(esp) do k[#k+1] = p end
+    for _, p in ipairs(k) do clearPlayer(p) end
+end
+
+local function plrColor(plr, base)
+    if CFG.teamColor and plr.TeamColor then return plr.TeamColor.Color end
+    return base
+end
+
+local espAcc, skelFlip = 0, false
+on(RunService.Heartbeat, safe(function(dt)
+    if dead or not CFG.esp then return end
+    local c = cam(); if not c then return end
+
+    local interval = CFG.quality == 1 and 0.03 or (CFG.quality == 3 and 0.11 or 0.05)
+    if lowFps then interval = interval * 1.6 end
+    espAcc += dt
+    if espAcc < interval then return end
+    espAcc = 0
+    skelFlip = not skelFlip
+
+    local col = themeCol()
+    local camPos = c.CFrame.Position
+    local vp = c.ViewportSize
+    local skelDist = CFG.quality == 3 and 140 or 280
+
+    local list, n = {}, 0
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr == lp then continue end
+        if CFG.espTeam and sameTeam(plr) then continue end
+        local d = refresh(plr)
+        if d and not (d.hum and d.hum.Health <= 0) then
+            local rp = d.root and d.root.Position
+            if rp then
+                local dist = (rp - camPos).Magnitude
+                if dist <= CFG.espMax then n += 1; list[n] = {plr = plr, d = d, dist = dist, rp = rp} end
+            end
+        end
+    end
+    if n > 1 and n > MAXRENDER then table.sort(list, function(a, b) return a.dist < b.dist end) end
+
+    local seen = {}
+    local cap = mmin(n, MAXRENDER)
+    for i = 1, cap do
+        local e = list[i]
+        local plr, d, dist, rp = e.plr, e.d, e.dist, e.rp
+        seen[plr] = true
+        local t = ensure(plr)
+        if not t then continue end
+
+        local topW = d.head and (d.head.Position + Vector3.new(0, d.head.Size.Y * 0.5, 0)) or (rp + Vector3.new(0, 2.4, 0))
+        local botW = d.foot and (d.foot.Position - Vector3.new(0, d.foot.Size.Y * 0.5, 0)) or (rp - Vector3.new(0, 2.7, 0))
+        local top, topOn = c:WorldToViewportPoint(topW)
+        local bot, botOn = c:WorldToViewportPoint(botW)
+        if (not topOn and not botOn) or top.Z <= 0 then hide(t); continue end
+
+        local rsp, rootOn = c:WorldToViewportPoint(rp)
+        local cx = rootOn and rsp.X or (top.X + bot.X) * 0.5
+        local h = mmax(math.abs(bot.Y - top.Y), 14)
+        local w = h * 0.45
+        local x, y = cx - w * 0.5, top.Y
+        local ignored = isIgnored(plr)
+        local boxCol = ignored and DIM or plrColor(plr, col)
+
+        if CFG.boxStyle == 1 then
+            t.box.Visible = true; t.box.Color = boxCol
+            t.box.Position = Vector2.new(x, y); t.box.Size = Vector2.new(w, h)
+        elseif t.box.Visible then t.box.Visible = false end
+
+        if CFG.boxStyle == 2 then
+            local seg = mmax(3, mmin(w, h) * 0.22)
+            local pts = {
+                {x, y, x + seg, y}, {x, y, x, y + seg},
+                {x + w, y, x + w - seg, y}, {x + w, y, x + w, y + seg},
+                {x, y + h, x + seg, y + h}, {x, y + h, x, y + h - seg},
+                {x + w, y + h, x + w - seg, y + h}, {x + w, y + h, x + w, y + h - seg},
+            }
+            for j = 1, 8 do
+                local l = t.corner[j]
+                local p = pts[j]
+                if l and p then
+                    l.Color = boxCol
+                    l.From = Vector2.new(p[1], p[2]); l.To = Vector2.new(p[3], p[4]); l.Visible = true
+                end
+            end
+        else
+            for _, l in ipairs(t.corner) do if l.Visible then l.Visible = false end end
+        end
+
+        if CFG.nome and t.nome then
+            t.nome.Visible = true; t.nome.Text = plr.Name .. (ignored and " (ign)" or ""); t.nome.Color = boxCol
+            t.nome.Position = Vector2.new(cx, y - 15)
+        elseif t.nome and t.nome.Visible then t.nome.Visible = false end
+
+        if CFG.dist and t.dist then
+            t.dist.Visible = true; t.dist.Text = mfloor(dist) .. "m"; t.dist.Color = boxCol
+            t.dist.Position = Vector2.new(cx, y + h + 2)
+        elseif t.dist and t.dist.Visible then t.dist.Visible = false end
+
+        if CFG.vida and d.hum and t.hpBg and t.hpFill then
+            local mx = d.hum.MaxHealth > 0 and d.hum.MaxHealth or 100
+            local pct = mclamp(d.hum.Health / mx, 0, 1)
+            t.hpBg.Visible = true; t.hpBg.Position = Vector2.new(x - 6, y); t.hpBg.Size = Vector2.new(3, h)
+            t.hpFill.Visible = true
+            t.hpFill.Color = Color3.fromRGB(255 * (1 - pct), 255 * pct, 0)
+            t.hpFill.Position = Vector2.new(x - 6, y + h * (1 - pct)); t.hpFill.Size = Vector2.new(3, h * pct)
+        else
+            if t.hpBg and t.hpBg.Visible then t.hpBg.Visible = false end
+            if t.hpFill and t.hpFill.Visible then t.hpFill.Visible = false end
+        end
+
+        if CFG.hpText and d.hum and t.hpText then
+            t.hpText.Visible = true
+            t.hpText.Text = mfloor(d.hum.Health) .. "/" .. mfloor(d.hum.MaxHealth)
+            t.hpText.Color = boxCol
+            t.hpText.Position = Vector2.new(cx, y - 30)
+        elseif t.hpText and t.hpText.Visible then t.hpText.Visible = false end
+
+        if CFG.tracer and t.tracer then
+            t.tracer.Visible = true; t.tracer.Color = boxCol
+            t.tracer.From = Vector2.new(vp.X * 0.5, vp.Y); t.tracer.To = Vector2.new(cx, bot.Y)
+        elseif t.tracer and t.tracer.Visible then t.tracer.Visible = false end
+
+        local bones = nil
+        if CFG.skel and dist <= skelDist and (skelFlip or i <= 6) then
+            if d.char:FindFirstChild("UpperTorso") then bones = R15
+            elseif d.char:FindFirstChild("Torso") then bones = R6 end
+        end
+        if bones then
+            for j = 1, 16 do
+                local line, bone = t.skel[j], bones[j]
+                if line then
+                    if bone then
+                        local a = d.char:FindFirstChild(bone[1])
+                        local b = d.char:FindFirstChild(bone[2])
+                        if a and b then
+                            local pa, oka = c:WorldToViewportPoint(a.Position)
+                            local pb, okb = c:WorldToViewportPoint(b.Position)
+                            if oka and okb and pa.Z > 0 and pb.Z > 0 then
+                                line.Color = boxCol
+                                line.From = Vector2.new(pa.X, pa.Y); line.To = Vector2.new(pb.X, pb.Y); line.Visible = true
+                            elseif line.Visible then line.Visible = false end
+                        elseif line.Visible then line.Visible = false end
+                    elseif line.Visible then line.Visible = false end
+                end
+            end
+        else
+            for _, l in ipairs(t.skel) do if l.Visible then l.Visible = false end end
+        end
+    end
+
+    for plr, t in pairs(esp) do if not seen[plr] then hide(t) end end
+end))
+on(Players.PlayerRemoving, clearPlayer)
+
+---------------------------------------------------------------- CHAMS
+local chams = {}
+task.spawn(function()
+    while not dead do
+        task.wait(0.8)
+        if not CFG.chams then
+            for p, c2 in pairs(chams) do if c2.hl then pcall(function() c2.hl:Destroy() end) end; chams[p] = nil end
+        else
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= lp and plr.Character and not chams[plr] then
+                    local ok, hl = pcall(function()
+                        local h = Instance.new("Highlight")
+                        h.FillColor = themeCol(); h.FillTransparency = 0.6
+                        h.OutlineColor = themeCol(); h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                        h.Parent = plr.Character
+                        return h
+                    end)
+                    if ok and hl then chams[plr] = {hl = hl} end
+                end
+            end
+            for p, c2 in pairs(chams) do
+                if not p.Character or not c2.hl.Parent then pcall(function() c2.hl:Destroy() end); chams[p] = nil end
+            end
+        end
+    end
+end)
+
+---------------------------------------------------------------- AIMBOT
+local notify
+local aimHeld, aimInput, captureKey = false, nil, false
+local savedCamType = nil
+local aimBtn, updateAimBtn, aimSync
+
+local fovCircle = dnew("Circle")
+if fovCircle then
+    fovCircle.Thickness = 1; fovCircle.Transparency = 0.55; fovCircle.Filled = false; fovCircle.NumSides = 48
+    fovCircle.Visible = false
+end
+local aimLine = dnew("Line")
+if aimLine then aimLine.Thickness = 1; aimLine.Transparency = 0.4; aimLine.Visible = false end
+
+local curPlr, curData, curPart = nil, nil, nil
+local stickUntil, engageAt, engageStart, lastClick = 0, 0, 0, 0
+local pauseUntil, nextPauseAt = 0, 0
+local searchAcc = 0
+local mouseAccX, mouseAccY = 0, 0
+local aimVel = 0
+local freeYaw, freePitch = 0, 0
+local jitterPhase = 0
+local fireStable = 0
+local lastBlockedNotify = 0
+local AIM_PRIO = Enum.RenderPriority.Last.Value
+
+local rpCast = RaycastParams.new()
+rpCast.FilterType = Enum.RaycastFilterType.Exclude
+rpCast.IgnoreWater = true
+
+local function center2(c) return Vector2.new(c.ViewportSize.X * 0.5, c.ViewportSize.Y * 0.5) end
+local function screenOf(c, pos)
+    if not c.WorldToViewportPoint then return nil end
+    local sp, onScreen = c:WorldToViewportPoint(pos)
+    if not onScreen or sp.Z <= 0 then return nil end
+    return Vector2.new(sp.X, sp.Y)
+end
+
+local function pickPart(d)
+    local m = CFG.part
+    if m == 1 then return d.head or d.chest or d.root end
+    if m == 2 then return d.chest or d.root or d.head end
+    if m == 3 then return d.foot or d.root or d.head end
+    local pool = {}
+    if d.head then pool[#pool+1] = d.head end
+    if d.chest then pool[#pool+1] = d.chest end
+    if d.foot then pool[#pool+1] = d.foot end
+    if d.root then pool[#pool+1] = d.root end
+    if #pool == 0 then return nil end
+    return pool[math.random(#pool)]
+end
+
+-- part travada: o osso não fica trocando no meio da mira
+local function aimInfo(plr, forced)
+    local d = refresh(plr)
+    if not d then return nil end
+    local part = forced
+    if part and not part.Parent then part = nil end
+    part = part or pickPart(d)
+    if part then return part.Position, part.AssemblyLinearVelocity end
+    local p = bboxPos(d)
+    if p then return p, (d.root and d.root.AssemblyLinearVelocity) or Vector3.zero end
+    local ok, piv = pcall(function() return d.char:GetPivot().Position end)
+    if ok and piv then return piv + Vector3.new(0, 1.2, 0), Vector3.zero end
+    return nil
+end
+
+local function losOk(c, pos, char)
+    if not CFG.aimWall then return true end
+    local list = {char}
+    if lp.Character then list[#list+1] = lp.Character end
+    rpCast.FilterDescendantsInstances = list
+    return workspace:Raycast(c.CFrame.Position, pos - c.CFrame.Position, rpCast) == nil
+end
+
+local function clearTarget()
+    curPlr, curData, curPart = nil, nil, nil
+    mouseAccX, mouseAccY = 0, 0
+    aimVel = 0
+    fireStable = 0
+end
+
+local function restoreCam()
+    if savedCamType then
+        local c = cam()
+        if c then pcall(function() c.CameraType = savedCamType end) end
+        savedCamType = nil
+    end
+end
+
+local function weaponOk()
+    if not CFG.onlyTool then return true end
+    local ch = lp.Character
+    local ok = ch ~= nil and ch:FindFirstChildWhichIsA("Tool") ~= nil
+    if not ok and CFG.aim and notify and os.clock() - lastBlockedNotify > 1.5 then
+        lastBlockedNotify = os.clock()
+        notify("sem arma na mão")
+    end
+    return ok
+end
+
+local function validTarget(plr, fovMul)
+    if not plr or not plr.Parent then return false end
+    if CFG.aimTeam and sameTeam(plr) then return false end
+    if isIgnored(plr) then return false end
+    local data = refresh(plr)
+    if not data then return false end
+    if data.hum and data.hum.Health <= 0 then return false end
+    if CFG.aimInvis and isInvisible(data) then return false end
+    local c = cam(); if not c then return false end
+    local pos = aimInfo(plr, curPart)
+    if not pos then return false end
+    if (c.CFrame.Position - pos).Magnitude > CFG.aimMax then return false end
+    local s = screenOf(c, pos)
+    if not s then return false end
+    if (s - center2(c)).Magnitude > CFG.aimFov * (fovMul or 1) then return false end
+    return losOk(c, pos, data.char)
+end
+
+local function scoreOf(data, screenD, worldD)
+    if CFG.priority == 2 then return worldD end
+    if CFG.priority == 3 then return (data.hum and data.hum.Health) or 100 end
+    return screenD
+end
+
+local function findTarget()
+    local c = cam(); if not c then return end
+    local cen = center2(c)
+    local origin = c.CFrame.Position
+    local best, bestScore = nil, math.huge
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= lp and not (CFG.aimTeam and sameTeam(plr)) and not isIgnored(plr) then
+            local data = refresh(plr)
+            if data and not (data.hum and data.hum.Health <= 0) and not (CFG.aimInvis and isInvisible(data)) then
+                local pos = aimInfo(plr)
+                if pos then
+                    local worldD = (origin - pos).Magnitude
+                    if worldD <= CFG.aimMax then
+                        local s = screenOf(c, pos)
+                        if s then
+                            local sd = (s - cen).Magnitude
+                            if sd <= CFG.aimFov then
+                                local sc = scoreOf(data, sd, worldD)
+                                if sc < bestScore and losOk(c, pos, data.char) then best, bestScore = plr, sc end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function acquire(plr, now)
+    local d = cache[plr] or refresh(plr)
+    curPlr, curData = plr, d
+    curPart = d and pickPart(d) or nil
+    mouseAccX, mouseAccY = 0, 0
+    aimVel = 0
+    fireStable = 0
+    local react = CFG.aimDelay * (0.7 + math.random() * 0.6)
+    engageAt = now + react
+    engageStart = now
+    nextPauseAt = now + 0.4 + math.random() * 0.5
+    stickUntil = now + CFG.aimStick
+end
+
+local function setAim(onState)
+    CFG.aim = onState
+    if not onState then clearTarget(); restoreCam() end
+    if updateAimBtn then updateAimBtn() end
+end
+
+-- tiro: tolerância em px proporcional à distância, exigindo 2 frames estáveis
+local function tryFire(now, screenErr, dist)
+    if not (CFG.autoFire and canClick) then fireStable = 0 return end
+    local tol = mclamp(CFG.fireTol * (60 / mmax(dist, 15)), 1.6, 18)
+    if screenErr > tol then fireStable = 0 return end
+    fireStable += 1
+    if fireStable < 2 then return end
+    local rate = CFG.fireRate > 0 and CFG.fireRate or 8
+    if now - lastClick <= 1 / rate then return end
+    lastClick = now
+    pcall(mouse1click)
+end
+
+-- solucionador de mira: aceleração, teto de °/s, desaceleração por erro e overshoot real
+local function solveAlpha(errDeg, dt, dist, now)
+    if errDeg <= 0.0001 then return 1 end
+    local spd
+    local soft = CFG.aimSmooth
+    if errDeg > 12 then
+        spd = CFG.aimSpeed
+    elseif errDeg > 2.5 then
+        local t = (errDeg - 2.5) / 9.5
+        spd = CFG.aimSpeed * (0.5 + 0.5 * t)
+    else
+        local k = 26 - 14 * soft
+        spd = mmax(CFG.aimSpeed * 0.09, errDeg * k)
+    end
+    if CFG.distSmooth then spd *= mclamp(45 / mmax(dist, 10), 0.55, 1.15) end
+    local rampT = mclamp((now - engageStart) / 0.09, 0, 1)
+    spd *= 0.22 + 0.78 * rampT
+    aimVel = aimVel + (spd - aimVel) * mclamp(dt * 15, 0, 1)
+    local a = (aimVel * dt) / errDeg
+    if CFG.overshoot and a > 1 then
+        a = mmin(1 + (a - 1) * 0.45, 1.3)
+        aimVel *= 0.5
+    end
+    if errDeg <= CFG.aimSnap then a = 1 end
+    return mclamp(a, 0.004, 1.3)
+end
+
+RunService:BindToRenderStep(bindName, AIM_PRIO, safe(function(dt)
+    if dead then return end
+    local c = cam(); if not c then return end
+    local col = themeCol()
+
+    if fovCircle then
+        if CFG.aim and CFG.fovCircle and weaponOk() then
+            fovCircle.Position = center2(c); fovCircle.Radius = CFG.aimFov
+            fovCircle.Color = col; fovCircle.Visible = true
+        elseif fovCircle.Visible then fovCircle.Visible = false end
+    end
+
+    local now = os.clock()
+    local active
+    if CFG.aimToggle then
+        active = CFG.aim
+    else
+        active = CFG.aim and (aimHeld or (CFG.aimKey and UIS:IsKeyDown(CFG.aimKey))
+            or (CFG.aimBtnRight and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)))
+    end
+    active = active and weaponOk()
+
+    if not active then
+        clearTarget(); restoreCam()
+        if aimLine and aimLine.Visible then aimLine.Visible = false end
+        return
+    end
+
+    -- método 1 fica em Custom: o controller do Roblox relê o CFrame todo frame,
+    -- então o mouse continua funcionando enquanto a mira escreve por cima
+    if CFG.aimMethod == 3 then
+        if c.CameraType ~= Enum.CameraType.Scriptable then
+            savedCamType = savedCamType or c.CameraType
+            c.CameraType = Enum.CameraType.Scriptable
+        end
+    elseif savedCamType then
+        restoreCam()
+    end
+
+    -- livre manual enquanto Scriptable, senão a câmera trava fora da mira
+    if c.CameraType == Enum.CameraType.Scriptable then
+        local md = UIS:GetMouseDelta()
+        if md.X ~= 0 or md.Y ~= 0 then
+            freeYaw -= md.X * 0.32
+            freePitch = mclamp(freePitch - md.Y * 0.32, -90, 90)
+        end
+        if freeYaw ~= 0 or freePitch ~= 0 then
+            local cpos = c.CFrame.Position
+            c.CFrame = CFrame.new(cpos) * (c.CFrame - cpos) * CFrame.Angles(math.rad(freePitch), math.rad(freeYaw), 0)
+            freeYaw, freePitch = 0, 0
+        end
+    end
+
+    local cen = center2(c)
+
+    searchAcc += dt
+    local rate = CFG.quality == 1 and 0.04 or 0.06
+    if searchAcc >= rate then
+        searchAcc = 0
+        local keepScore
+        if curPlr and CFG.sticky and validTarget(curPlr, 1.35) then
+            local cp = aimInfo(curPlr, curPart)
+            local cs = cp and screenOf(c, cp)
+            keepScore = cs and (cs - cen).Magnitude or math.huge
+            stickUntil = now + CFG.aimStick
+        end
+        local best = findTarget()
+        if best then
+            local take = true
+            if curPlr and best ~= curPlr and keepScore then
+                local bp = aimInfo(best)
+                local bs = bp and screenOf(c, bp)
+                local bsD = bs and (bs - cen).Magnitude or math.huge
+                -- histerese: só troca se o novo for bem melhor
+                take = bsD < keepScore * 0.72
+            end
+            if take and best ~= curPlr then acquire(best, now) end
+            stickUntil = now + CFG.aimStick
+        elseif not (curPlr and CFG.sticky and now < stickUntil and validTarget(curPlr, 2.0)) then
+            clearTarget()
+        end
+    end
+
+    if not curPlr or now < engageAt then
+        if aimLine and aimLine.Visible then aimLine.Visible = false end
+        return
+    end
+    local data = curData or cache[curPlr]
+    if data and data.hum and data.hum.Health <= 0 then clearTarget() return end
+
+    local pos, vel = aimInfo(curPlr, curPart)
+    if not pos then clearTarget() return end
+
+    local dist = (c.CFrame.Position - pos).Magnitude
+    if CFG.aimPred and vel then
+        local lead = CFG.aimLead
+        if CFG.aimPing then
+            local ok, p = pcall(function() return lp:GetNetworkPing() end)
+            if ok and p then lead += mclamp(p, 0.02, 0.35) * 0.5 end
+        end
+        if lead > 0 then
+            local ahead = vel * lead
+            if ahead.Magnitude < dist * 0.6 then pos = pos + ahead end
+        end
+    end
+
+    local rawDir = pos - c.CFrame.Position
+    local rawAngle = 0
+    if rawDir.Magnitude > 0.01 then
+        rawAngle = math.deg(math.acos(mclamp(c.CFrame.LookVector:Dot(rawDir.Unit), -1, 1)))
+    end
+
+    local sPos = screenOf(c, pos)
+    local screenErr = sPos and (sPos - cen).Magnitude or math.huge
+    tryFire(now, screenErr, dist)
+
+    if screenErr <= CFG.deadzone then
+        if aimLine and aimLine.Visible then aimLine.Visible = false end
+        return
+    end
+
+    if CFG.pauseBeats and CFG.humanize > 0 then
+        if now >= nextPauseAt then
+            pauseUntil = now + (0.02 + math.random() * 0.05) * CFG.humanize
+            nextPauseAt = now + 0.35 + math.random() * 0.6
+        end
+        if now < pauseUntil then
+            if aimLine and aimLine.Visible then aimLine.Visible = false end
+            return
+        end
+    end
+
+    -- tremor em graus (independe da distância), com ruído suave em vez de seno cru
+    if CFG.legit and CFG.aimJitter > 0 then
+        jitterPhase += dt * (3 + CFG.humanize * 2)
+        local scale = dist * math.tan(math.rad(CFG.aimJitter))
+        if rawAngle <= CFG.aimSnap * 3 then scale *= 0.4 end
+        local nx = math.noise(jitterPhase, 11.7, 0)
+        local ny = math.noise(7.3, jitterPhase, 0)
+        pos = pos + c.CFrame.RightVector * (nx * scale) + c.CFrame.UpVector * (ny * scale)
+    end
+
+    local dir = pos - c.CFrame.Position
+    if dir.Magnitude < 0.01 then return end
+    dir = dir.Unit
+    local angle = math.deg(math.acos(mclamp(c.CFrame.LookVector:Dot(dir), -1, 1)))
+
+    local alpha = solveAlpha(angle, dt, dist, now)
+
+    if aimLine and sPos then
+        aimLine.Color = col; aimLine.Visible = true
+        aimLine.From = cen; aimLine.To = sPos
+    elseif aimLine and aimLine.Visible then aimLine.Visible = false end
+
+    if CFG.aimMethod == 2 and hasMouseMove and sPos then
+        mouseAccX += (sPos.X - cen.X) * alpha
+        mouseAccY += (sPos.Y - cen.Y) * alpha
+        local dx, dy = mfloor(mouseAccX), mfloor(mouseAccY)
+        if dx ~= 0 or dy ~= 0 then
+            mouseAccX -= dx; mouseAccY -= dy
+            pcall(mousemoverel, dx, dy)
+        end
+        return
+    end
+
+    local look = c.CFrame.LookVector:Lerp(dir, alpha)
+    if look.Magnitude < 0.001 then look = dir end
+    c.CFrame = CFrame.lookAt(c.CFrame.Position, c.CFrame.Position + look)
+end))
+
+---------------------------------------------------------------- UI
+local function round(o, r) local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, r or 8); c.Parent = o end
+local function stroke(o, col, t, tr)
+    local s = Instance.new("UIStroke"); s.Color = col; s.Thickness = t or 1; s.Transparency = tr or 0; s.Parent = o
+end
+local function grad(o, a, b, rot)
+    local g = Instance.new("UIGradient"); g.Color = ColorSequence.new(a, b); g.Rotation = rot or 90; g.Parent = o
+end
+
+local notifHolder
+notify = function(msg)
+    if not notifHolder then return end
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -20, 0, 24); l.BackgroundColor3 = BG2; l.BorderSizePixel = 0
+    l.Text = msg; l.Font = Enum.Font.GothamMedium; l.TextSize = 11; l.TextColor3 = ACCENT
+    l.Parent = notifHolder; round(l, 6); stroke(l, ACCENT2, 1, 0.5)
+    task.delay(2.2, function() pcall(function() l:Destroy() end) end)
+end
+
+gui = Instance.new("ScreenGui")
+gui.Name = "sfx7"
+gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 9999
+local okp = pcall(function() gui.Parent = (gethui and gethui()) or lp:WaitForChild("PlayerGui") end)
+if not okp or not gui.Parent then pcall(function() gui.Parent = game:GetService("CoreGui") end) end
+if not gui.Parent then gui.Parent = lp:WaitForChild("PlayerGui") end
+
+notifHolder = Instance.new("Frame")
+notifHolder.Size = UDim2.fromOffset(218, 120); notifHolder.Position = UDim2.fromOffset(10, 8)
+notifHolder.BackgroundTransparency = 1; notifHolder.Parent = gui
+local nl = Instance.new("UIListLayout"); nl.Padding = UDim.new(0, 4); nl.Parent = notifHolder
+
+local watermark = Instance.new("TextLabel")
+watermark.Size = UDim2.fromOffset(240, 18); watermark.Position = UDim2.fromOffset(10, 128)
+watermark.BackgroundTransparency = 1; watermark.Font = Enum.Font.Code; watermark.TextSize = 11
+watermark.TextColor3 = ACCENT; watermark.TextXAlignment = Enum.TextXAlignment.Left
+watermark.Text = "sfx7"; watermark.Parent = gui
+
+local panel = Instance.new("Frame")
+panel.Size = UDim2.fromOffset(222, 372); panel.Position = UDim2.fromOffset(10, 150)
+panel.BackgroundColor3 = BG; panel.BorderSizePixel = 0
+panel.BackgroundTransparency = 1 - CFG.opacity
+panel.ClipsDescendants = true; panel.Parent = gui
+round(panel, 14); stroke(panel, ACCENT2, 1, 0.45)
+grad(panel, Color3.fromRGB(22,24,27), Color3.fromRGB(12,13,15), 90)
+
+local topBar = Instance.new("Frame")
+topBar.Size = UDim2.new(1, 0, 0, 2); topBar.BackgroundColor3 = ACCENT
+topBar.BorderSizePixel = 0; topBar.Parent = panel
+grad(topBar, ACCENT, ACCENT2, 0)
+
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 52); header.BackgroundTransparency = 1; header.Parent = panel
+
+local dragZone = Instance.new("Frame")
+dragZone.Size = UDim2.new(1, -110, 0, 52); dragZone.BackgroundTransparency = 1
+dragZone.Active = true; dragZone.Parent = header
+
+local t1 = Instance.new("TextLabel")
+t1.Size = UDim2.new(1, 0, 0, 18); t1.Position = UDim2.fromOffset(12, 8)
+t1.BackgroundTransparency = 1; t1.Text = "Shadowfax7"
+t1.Font = Enum.Font.GothamBold; t1.TextSize = 15; t1.TextColor3 = ACCENT
+t1.TextXAlignment = Enum.TextXAlignment.Left; t1.Parent = dragZone
+
+local chip = Instance.new("TextLabel")
+chip.Size = UDim2.fromOffset(26, 14); chip.Position = UDim2.fromOffset(112, 10)
+chip.BackgroundColor3 = BG3; chip.BorderSizePixel = 0; chip.Text = "v8.2"
+chip.Font = Enum.Font.GothamBold; chip.TextSize = 9; chip.TextColor3 = ACCENT
+chip.Parent = dragZone; round(chip, 4)
+
+local t2 = Instance.new("TextLabel")
+t2.Size = UDim2.new(1, 0, 0, 14); t2.Position = UDim2.fromOffset(12, 27)
+t2.BackgroundTransparency = 1; t2.Text = "ESP • Aimbot humanizado"
+t2.Font = Enum.Font.Gotham; t2.TextSize = 9; t2.TextColor3 = DIM
+t2.TextXAlignment = Enum.TextXAlignment.Left; t2.Parent = dragZone
+
+local function hbtn(text, xo, col, fn)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.fromOffset(26, 26); b.Position = UDim2.new(1, xo, 0, 13)
+    b.BackgroundColor3 = BG3; b.BorderSizePixel = 0
+    b.Text = text; b.Font = Enum.Font.GothamBold; b.TextSize = 14
+    b.TextColor3 = col; b.AutoButtonColor = false; b.Parent = header
+    round(b, 7); stroke(b, col, 1, 0.75)
+    if fn then b.MouseButton1Click:Connect(fn) end
+    return b
+end
+local minBtn = hbtn("–", -62, TXT)
+local clsBtn = hbtn("×", -32, RED)
+
+local tabBar = Instance.new("Frame")
+tabBar.Size = UDim2.new(1, -12, 0, 24); tabBar.Position = UDim2.fromOffset(6, 54)
+tabBar.BackgroundTransparency = 1; tabBar.Parent = panel
+local tl = Instance.new("UIListLayout")
+tl.FillDirection = Enum.FillDirection.Horizontal; tl.Padding = UDim.new(0, 4); tl.Parent = tabBar
+
+local pages, tabBtns = {}, {}
+local function makePage(name, idx)
+    local s = Instance.new("ScrollingFrame")
+    s.Size = UDim2.new(1, -12, 1, -118); s.Position = UDim2.fromOffset(6, 82)
+    s.BackgroundTransparency = 1; s.BorderSizePixel = 0
+    s.ScrollBarThickness = 2; s.ScrollBarImageColor3 = ACCENT2
+    s.CanvasSize = UDim2.new(); s.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    s.Visible = idx == 1; s.Parent = panel
+    local l = Instance.new("UIListLayout"); l.Padding = UDim.new(0, 6); l.Parent = s
+    local p = Instance.new("UIPadding"); p.PaddingTop = UDim.new(0, 2); p.PaddingBottom = UDim.new(0, 10); p.Parent = s
+    pages[idx] = s
+
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1 / 3, -3, 1, 0); b.BackgroundColor3 = BG2; b.BorderSizePixel = 0
+    b.Text = name; b.Font = Enum.Font.GothamBold; b.TextSize = 10
+    b.TextColor3 = DIM; b.AutoButtonColor = false; b.Parent = tabBar; round(b, 6)
+    tabBtns[idx] = b
+    b.MouseButton1Click:Connect(function()
+        for i, pg in pairs(pages) do pg.Visible = (i == idx) end
+        for i, bb in pairs(tabBtns) do
+            bb.BackgroundColor3 = i == idx and ACCENT2 or BG2
+            bb.TextColor3 = i == idx and Color3.new(1,1,1) or DIM
+        end
+    end)
+    return s
+end
+
+local pAim = makePage("MIRA", 1)
+local pVis = makePage("VISUAL", 2)
+local pCfg = makePage("CONFIG", 3)
+tabBtns[1].BackgroundColor3 = ACCENT2
+tabBtns[1].TextColor3 = Color3.new(1,1,1)
+
+local footer = Instance.new("Frame")
+footer.Size = UDim2.new(1, 0, 0, 18); footer.Position = UDim2.new(0, 0, 1, -18)
+footer.BackgroundColor3 = Color3.fromRGB(11,12,14); footer.BorderSizePixel = 0; footer.Parent = panel
+local dot = Instance.new("Frame")
+dot.Size = UDim2.fromOffset(5, 5); dot.Position = UDim2.fromOffset(10, 7)
+dot.BackgroundColor3 = ACCENT; dot.BorderSizePixel = 0; dot.Parent = footer; round(dot, 3)
+local fpsLabel = Instance.new("TextLabel")
+fpsLabel.Size = UDim2.fromOffset(80, 18); fpsLabel.Position = UDim2.fromOffset(19, 0)
+fpsLabel.BackgroundTransparency = 1; fpsLabel.Text = "-- FPS"
+fpsLabel.Font = Enum.Font.GothamBold; fpsLabel.TextSize = 9
+fpsLabel.TextColor3 = DIM; fpsLabel.TextXAlignment = Enum.TextXAlignment.Left; fpsLabel.Parent = footer
+local statLabel = Instance.new("TextLabel")
+statLabel.Size = UDim2.fromOffset(110, 18); statLabel.Position = UDim2.new(1, -190, 0, 0)
+statLabel.BackgroundTransparency = 1; statLabel.Text = ""
+statLabel.Font = Enum.Font.GothamBold; statLabel.TextSize = 9
+statLabel.TextColor3 = DIM; statLabel.TextXAlignment = Enum.TextXAlignment.Right; statLabel.Parent = footer
+local credit = Instance.new("TextLabel")
+credit.Size = UDim2.fromOffset(72, 18); credit.Position = UDim2.new(1, -80, 0, 0)
+credit.BackgroundTransparency = 1; credit.Text = "By Shadowfax7"
+credit.Font = Enum.Font.GothamMedium; credit.TextSize = 9; credit.TextColor3 = DIM
+credit.TextXAlignment = Enum.TextXAlignment.Right; credit.Parent = footer
+
+local function section(parent, text)
+    local wrap = Instance.new("Frame")
+    wrap.Size = UDim2.new(1, -16, 0, 16); wrap.BackgroundTransparency = 1; wrap.Parent = parent
+    local d = Instance.new("Frame")
+    d.Size = UDim2.fromOffset(4, 4); d.Position = UDim2.fromOffset(4, 6)
+    d.BackgroundColor3 = ACCENT; d.BorderSizePixel = 0; d.Parent = wrap; round(d, 2)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -20, 1, 0); l.Position = UDim2.fromOffset(14, 0)
+    l.BackgroundTransparency = 1; l.Text = text
+    l.Font = Enum.Font.GothamBold; l.TextSize = 10; l.TextColor3 = DIM
+    l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = wrap
+end
+
+local function addToggle(parent, label, get, set)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, -16, 0, 32); row.BackgroundColor3 = BG2
+    row.BorderSizePixel = 0; row.Parent = parent; round(row, 8); stroke(row, BG3, 1, 0.4)
+    local txt = Instance.new("TextLabel")
+    txt.Size = UDim2.new(1, -58, 1, 0); txt.Position = UDim2.fromOffset(10, 0)
+    txt.BackgroundTransparency = 1; txt.Text = label
+    txt.Font = Enum.Font.GothamMedium; txt.TextSize = 12; txt.TextColor3 = TXT
+    txt.TextXAlignment = Enum.TextXAlignment.Left; txt.Parent = row
+    local sw = Instance.new("Frame")
+    sw.Size = UDim2.fromOffset(34, 18); sw.Position = UDim2.new(1, -44, 0.5, -9)
+    sw.BackgroundColor3 = BG3; sw.Parent = row; round(sw, 9)
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.fromOffset(14, 14); knob.Position = UDim2.fromOffset(2, 2)
+    knob.BackgroundColor3 = Color3.new(1,1,1); knob.Parent = sw; round(knob, 7)
+    local state = get()
+    local function render()
+        sw.BackgroundColor3 = state and ACCENT2 or BG3
+        knob.Position = state and UDim2.fromOffset(18, 2) or UDim2.fromOffset(2, 2)
+        knob.BackgroundColor3 = state and Color3.new(1,1,1) or Color3.fromRGB(170,175,180)
+    end
+    render()
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.fromScale(1,1); btn.BackgroundTransparency = 1; btn.Text = ""; btn.Parent = row
+    btn.MouseButton1Click:Connect(function() state = not state; set(state); render() end)
+    return function() state = get(); render() end
+end
+
+local function addCycle(parent, label, list, get, set)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, -16, 0, 32); row.BackgroundColor3 = BG2
+    row.BorderSizePixel = 0; row.Parent = parent; round(row, 8); stroke(row, BG3, 1, 0.4)
+    local txt = Instance.new("TextLabel")
+    txt.Size = UDim2.new(1, -90, 1, 0); txt.Position = UDim2.fromOffset(10, 0)
+    txt.BackgroundTransparency = 1; txt.Text = label
+    txt.Font = Enum.Font.GothamMedium; txt.TextSize = 12; txt.TextColor3 = TXT
+    txt.TextXAlignment = Enum.TextXAlignment.Left; txt.Parent = row
+    local val = Instance.new("TextLabel")
+    val.Size = UDim2.fromOffset(78, 20); val.Position = UDim2.new(1, -86, 0.5, -10)
+    val.BackgroundColor3 = BG3; val.BorderSizePixel = 0
+    val.Font = Enum.Font.GothamBold; val.TextSize = 10; val.TextColor3 = ACCENT
+    val.Parent = row; round(val, 5)
+    local function render() val.Text = list[get()] or "?" end
+    render()
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.fromScale(1,1); btn.BackgroundTransparency = 1; btn.Text = ""; btn.Parent = row
+    btn.MouseButton1Click:Connect(function() set((get() % #list) + 1); render() end)
+    return render
+end
+
+local function addButton(parent, label, fn, col, txtCol)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, -16, 0, 30); b.BackgroundColor3 = col or BG2
+    b.BorderSizePixel = 0; b.Text = label
+    b.Font = Enum.Font.GothamBold; b.TextSize = 10; b.TextColor3 = txtCol or TXT
+    b.AutoButtonColor = false; b.Parent = parent; round(b, 8); stroke(b, BG3, 1, 0.4)
+    b.MouseButton1Click:Connect(fn)
+    return b
+end
+
+local function addButtonRow(parent, defs)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, -16, 0, 30); row.BackgroundTransparency = 1; row.Parent = parent
+    local l = Instance.new("UIListLayout")
+    l.FillDirection = Enum.FillDirection.Horizontal; l.Padding = UDim.new(0, 4); l.Parent = row
+    for i, d in ipairs(defs) do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(1 / #defs, -3, 1, 0); b.BackgroundColor3 = d[3] or BG2
+        b.BorderSizePixel = 0; b.Text = d[1]
+        b.Font = Enum.Font.GothamBold; b.TextSize = 10; b.TextColor3 = d[4] or TXT
+        b.AutoButtonColor = false; b.Parent = row; round(b, 7); stroke(b, BG3, 1, 0.4)
+        b.MouseButton1Click:Connect(d[2])
+    end
+end
+
+local sliderDrag = nil
+local function addSlider(parent, label, vmin, vmax, step, get, set, fmt)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, -16, 0, 44); row.BackgroundColor3 = BG2
+    row.BorderSizePixel = 0; row.Parent = parent; round(row, 8); stroke(row, BG3, 1, 0.4)
+    local lt = Instance.new("TextLabel")
+    lt.Size = UDim2.new(1, -60, 0, 16); lt.Position = UDim2.fromOffset(10, 6)
+    lt.BackgroundTransparency = 1; lt.Text = label; lt.Font = Enum.Font.GothamMedium
+    lt.TextSize = 11; lt.TextColor3 = DIM; lt.TextXAlignment = Enum.TextXAlignment.Left; lt.Parent = row
+    local vt = Instance.new("TextLabel")
+    vt.Size = UDim2.fromOffset(48, 16); vt.Position = UDim2.new(1, -58, 0, 6)
+    vt.BackgroundTransparency = 1; vt.Font = Enum.Font.GothamBold; vt.TextSize = 11
+    vt.TextColor3 = ACCENT; vt.TextXAlignment = Enum.TextXAlignment.Right; vt.Parent = row
+    local track = Instance.new("Frame")
+    track.Size = UDim2.new(1, -20, 0, 6); track.Position = UDim2.fromOffset(10, 30)
+    track.BackgroundColor3 = BG3; track.Parent = row; round(track, 3)
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.fromScale(0, 1); fill.BackgroundColor3 = ACCENT; fill.Parent = track; round(fill, 3)
+    grad(fill, ACCENT2, ACCENT, 0)
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.fromOffset(12, 12); knob.AnchorPoint = Vector2.new(0.5, 0.5)
+    knob.Position = UDim2.new(0, 0, 0.5, 0); knob.BackgroundColor3 = Color3.new(1,1,1)
+    knob.Parent = track; round(knob, 6)
+    local function render(v)
+        local a = (v - vmin) / mmax(vmax - vmin, 0.0001)
+        fill.Size = UDim2.fromScale(a, 1); knob.Position = UDim2.new(a, 0, 0.5, 0)
+        vt.Text = fmt and fmt(v) or tostring(v)
+    end
+    render(get())
+    local hit = Instance.new("TextButton")
+    hit.Size = UDim2.new(1, 0, 0, 22); hit.Position = UDim2.new(0, 0, 0.5, -11)
+    hit.BackgroundTransparency = 1; hit.Text = ""; hit.Parent = track
+    local function update(input)
+        local a = mclamp((input.Position.X - track.AbsolutePosition.X) / mmax(track.AbsoluteSize.X, 1), 0, 1)
+        local v = mfloor((vmin + (vmax - vmin) * a) / step + 0.5) * step
+        set(v); render(v)
+    end
+    hit.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            sliderDrag = {update = update}; row.Parent.ScrollingEnabled = false; update(i)
+        end
+    end)
+    return render
+end
+
+local keyRows = {}
+local function addKeyRow(parent, label, get, set)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, -16, 0, 32); row.BackgroundColor3 = BG2
+    row.BorderSizePixel = 0; row.Parent = parent; round(row, 8); stroke(row, BG3, 1, 0.4)
+    local txt = Instance.new("TextLabel")
+    txt.Size = UDim2.new(1, -112, 1, 0); txt.Position = UDim2.fromOffset(10, 0)
+    txt.BackgroundTransparency = 1; txt.Text = label
+    txt.Font = Enum.Font.GothamMedium; txt.TextSize = 12; txt.TextColor3 = TXT
+    txt.TextXAlignment = Enum.TextXAlignment.Left; txt.Parent = row
+    local kl = Instance.new("TextLabel")
+    kl.Size = UDim2.fromOffset(42, 20); kl.Position = UDim2.new(1, -104, 0.5, -10)
+    kl.BackgroundColor3 = BG3; kl.BorderSizePixel = 0
+    kl.Text = get() and get().Name or "—"
+    kl.Font = Enum.Font.GothamBold; kl.TextSize = 10; kl.TextColor3 = ACCENT
+    kl.Parent = row; round(kl, 5)
+    local kb = Instance.new("TextButton")
+    kb.Size = UDim2.fromOffset(54, 20); kb.Position = UDim2.new(1, -58, 0.5, -10)
+    kb.BackgroundColor3 = BG3; kb.BorderSizePixel = 0; kb.Text = "DEFINIR"
+    kb.Font = Enum.Font.GothamBold; kb.TextSize = 9; kb.TextColor3 = TXT
+    kb.AutoButtonColor = false; kb.Parent = row; round(kb, 5); stroke(kb, BG3, 1, 0.4)
+    kb.MouseButton1Click:Connect(function()
+        if captureKey then captureKey = false; kb.Text = "DEFINIR"; kl.Text = get() and get().Name or "—" return end
+        captureKey = true; kb.Text = "CANCEL"; kl.Text = "..."
+        keyRows[1] = {kb = kb, kl = kl, get = get, set = set}
+    end)
+end
+
+---------------------------------------------------------------- PRESETS
+local function applyPreset(p)
+    CFG.legit = true
+    if p == 1 then
+        CFG.aimSpeed = 130; CFG.aimSmooth = 0.85; CFG.aimDelay = 0.17; CFG.aimJitter = 0.22
+        CFG.aimSnap = 0.45; CFG.deadzone = 4; CFG.humanize = 3; CFG.aimFov = 110; CFG.aimStick = 0.95
+        CFG.aimLead = 0.02; CFG.overshoot = true; CFG.pauseBeats = true; CFG.aimPred = false
+    elseif p == 2 then
+        CFG.aimSpeed = 240; CFG.aimSmooth = 0.5; CFG.aimDelay = 0.09; CFG.aimJitter = 0.11
+        CFG.aimSnap = 0.3; CFG.deadzone = 2; CFG.humanize = 2; CFG.aimFov = 140; CFG.aimStick = 0.7
+        CFG.aimLead = 0.06; CFG.overshoot = true; CFG.pauseBeats = true; CFG.aimPred = true
+    else
+        CFG.legit = false; CFG.aimSpeed = 720; CFG.aimSmooth = 0.2; CFG.aimDelay = 0.03; CFG.aimJitter = 0.03
+        CFG.aimSnap = 0.12; CFG.deadzone = 1; CFG.humanize = 0; CFG.aimFov = 220; CFG.aimStick = 0.45
+        CFG.aimLead = 0.1; CFG.overshoot = false; CFG.pauseBeats = false; CFG.aimPred = true
+    end
+    notify("preset: " .. (p == 1 and "LEGIT" or p == 2 and "SEMI" or "RAGE"))
+end
+
+---------------------------------------------------------------- PÁGINA MIRA
+section(pAim, "PRESET")
+addButtonRow(pAim, {
+    {"LEGIT", function() applyPreset(1) end, Color3.fromRGB(26,44,34), ACCENT},
+    {"SEMI", function() applyPreset(2) end, Color3.fromRGB(30,38,50), Color3.fromRGB(140,190,255)},
+    {"RAGE", function() applyPreset(3) end, Color3.fromRGB(48,28,28), RED},
+})
+
+section(pAim, "ALVO")
+aimSync = addToggle(pAim, "Aimbot", function() return CFG.aim end, function(v) setAim(v) end)
+addToggle(pAim, "Só com arma na mão", function() return CFG.onlyTool end, function(v) CFG.onlyTool = v; if v and not weaponOk() then clearTarget() end end)
+addCycle(pAim, "Prioridade", {"Centro", "Distância", "Vida"}, function() return CFG.priority end, function(v) CFG.priority = v end)
+addCycle(pAim, "Parte", {"Cabeça", "Corpo", "Perna", "Aleatório"}, function() return CFG.part end, function(v) CFG.part = v; if curData then curPart = pickPart(curData) end end)
+addToggle(pAim, "Travar alvo", function() return CFG.sticky end, function(v) CFG.sticky = v end)
+addToggle(pAim, "Ignorar time", function() return CFG.aimTeam end, function(v) CFG.aimTeam = v end)
+addToggle(pAim, "Ignorar invisível", function() return CFG.aimInvis end, function(v) CFG.aimInvis = v end)
+if not isMobile then
+    section(pAim, "TECLA")
+    addKeyRow(pAim, "Tecla do aimbot", function() return CFG.aimKey end, function(k) CFG.aimKey = k end)
+    addToggle(pAim, "Botão direito", function() return CFG.aimBtnRight end, function(v) CFG.aimBtnRight = v end)
+end
+
+section(pAim, "HUMANIZAÇÃO")
+addToggle(pAim, "Modo toggle", function() return CFG.aimToggle end, function(v) CFG.aimToggle = v end)
+addCycle(pAim, "Método", {"Câmera", "Mouse", "Forçar"}, function() return CFG.aimMethod end, function(v) CFG.aimMethod = v; if v ~= 3 then restoreCam() end end)
+addToggle(pAim, "Modo legit", function() return CFG.legit end, function(v) CFG.legit = v end)
+addToggle(pAim, "Micro-pausas", function() return CFG.pauseBeats end, function(v) CFG.pauseBeats = v end)
+addToggle(pAim, "Overshoot", function() return CFG.overshoot end, function(v) CFG.overshoot = v end)
+addToggle(pAim, "Suave por distância", function() return CFG.distSmooth end, function(v) CFG.distSmooth = v end)
+addSlider(pAim, "Humanização", 0, 3, 1, function() return CFG.humanize end, function(v) CFG.humanize = v end, function(v) return mfloor(v) end)
+addSlider(pAim, "Tremor", 0, 0.6, 0.01, function() return CFG.aimJitter end, function(v) CFG.aimJitter = v end, function(v) return string.format("%.2f", v) .. "°" end)
+addSlider(pAim, "Deadzone", 0, 20, 1, function() return CFG.deadzone end, function(v) CFG.deadzone = v end, function(v) return mfloor(v) .. "px" end)
+
+section(pAim, "MIRA")
+addToggle(pAim, "Círculo FOV", function() return CFG.fovCircle end, function(v) CFG.fovCircle = v end)
+addToggle(pAim, "Linha do alvo", function() return CFG.aimLine end, function(v) CFG.aimLine = v end)
+addToggle(pAim, "Checar parede", function() return CFG.aimWall end, function(v) CFG.aimWall = v end)
+addToggle(pAim, "Predição", function() return CFG.aimPred end, function(v) CFG.aimPred = v end)
+addToggle(pAim, "Predição por ping", function() return CFG.aimPing end, function(v) CFG.aimPing = v end)
+addToggle(pAim, "Auto tiro", function() return CFG.autoFire end, function(v) CFG.autoFire = v and canClick or false end)
+addSlider(pAim, "FOV", 20, 400, 5, function() return CFG.aimFov end, function(v) CFG.aimFov = v end, function(v) return mfloor(v) .. "px" end)
+addSlider(pAim, "Velocidade", 30, 720, 10, function() return CFG.aimSpeed end, function(v) CFG.aimSpeed = v end, function(v) return mfloor(v) .. "°/s" end)
+addSlider(pAim, "Suavidade", 0.05, 1, 0.05, function() return CFG.aimSmooth end, function(v) CFG.aimSmooth = v end, function(v) return string.format("%.2f", v) end)
+addSlider(pAim, "Snap", 0.05, 2, 0.05, function() return CFG.aimSnap end, function(v) CFG.aimSnap = v end, function(v) return string.format("%.2f", v) .. "°" end)
+addSlider(pAim, "Antecipação", 0, 0.2, 0.01, function() return CFG.aimLead end, function(v) CFG.aimLead = v end, function(v) return string.format("%.2f", v) .. "s" end)
+addSlider(pAim, "Atraso", 0, 0.3, 0.01, function() return CFG.aimDelay end, function(v) CFG.aimDelay = v end, function(v) return string.format("%.2f", v) .. "s" end)
+addSlider(pAim, "Alcance", 50, 1500, 25, function() return CFG.aimMax end, function(v) CFG.aimMax = v end, function(v) return mfloor(v) .. "m" end)
+
+section(pAim, "IGNORADOS (não puxa)")
+local ignLabel = Instance.new("TextLabel")
+ignLabel.Size = UDim2.new(1, -16, 0, 30); ignLabel.BackgroundColor3 = Color3.fromRGB(10,12,14)
+ignLabel.BorderSizePixel = 0; ignLabel.Text = "ninguém"
+ignLabel.Font = Enum.Font.Code; ignLabel.TextSize = 10; ignLabel.TextColor3 = ACCENT
+ignLabel.TextWrapped = true; ignLabel.TextXAlignment = Enum.TextXAlignment.Left
+ignLabel.Parent = pAim; round(ignLabel, 6); stroke(ignLabel, BG3, 1, 0.4)
+local ip = Instance.new("UIPadding"); ip.PaddingLeft = UDim.new(0, 6); ip.PaddingRight = UDim.new(0, 6); ip.Parent = ignLabel
+
+local function renderIgnore()
+    ignLabel.Text = #CFG.ignore == 0 and "ninguém" or table.concat(CFG.ignore, ", ")
+end
+
+local nickRow = Instance.new("Frame")
+nickRow.Size = UDim2.new(1, -16, 0, 30); nickRow.BackgroundColor3 = BG2
+nickRow.BorderSizePixel = 0; nickRow.Parent = pAim; round(nickRow, 8); stroke(nickRow, BG3, 1, 0.4)
+local nickBox = Instance.new("TextBox")
+nickBox.Size = UDim2.new(1, -64, 1, -8); nickBox.Position = UDim2.fromOffset(6, 4)
+nickBox.BackgroundColor3 = Color3.fromRGB(10,12,14); nickBox.BorderSizePixel = 0
+nickBox.Text = ""; nickBox.PlaceholderText = "nick do player"
+nickBox.Font = Enum.Font.GothamMedium; nickBox.TextSize = 11; nickBox.TextColor3 = TXT
+nickBox.PlaceholderColor3 = DIM; nickBox.TextXAlignment = Enum.TextXAlignment.Left
+nickBox.ClearTextOnFocus = false; nickBox.Parent = nickRow; round(nickBox, 5)
+local addNick = Instance.new("TextButton")
+addNick.Size = UDim2.fromOffset(52, 22); addNick.Position = UDim2.new(1, -58, 0.5, -11)
+addNick.BackgroundColor3 = ACCENT2; addNick.BorderSizePixel = 0; addNick.Text = "ADD"
+addNick.Font = Enum.Font.GothamBold; addNick.TextSize = 9; addNick.TextColor3 = Color3.new(1,1,1)
+addNick.AutoButtonColor = false; addNick.Parent = nickRow; round(addNick, 5)
+
+local function addIgnoreName()
+    local n = nickBox.Text:lower():gsub("^%s+", ""):gsub("%s+$", "")
+    if n == "" then return end
+    for _, k in ipairs(CFG.ignore) do if k == n then return end end
+    CFG.ignore[#CFG.ignore+1] = n
+    nickBox.Text = ""; renderIgnore(); notify("ignorado: " .. n)
+end
+addNick.MouseButton1Click:Connect(addIgnoreName)
+nickBox.FocusLost:Connect(addIgnoreName)
+addButton(pAim, "LIMPAR IGNORADOS", function() CFG.ignore = {}; renderIgnore(); notify("lista limpa") end, Color3.fromRGB(40,26,26), RED)
+
+---------------------------------------------------------------- PÁGINA VISUAL
+section(pVis, "ESP")
+local espSync = addToggle(pVis, "ESP", function() return CFG.esp end, function(v) CFG.esp = v; if not v then clearAll() end end)
+addCycle(pVis, "Estilo da caixa", {"Caixa", "Cantos", "Nenhuma"}, function() return CFG.boxStyle end, function(v) CFG.boxStyle = v end)
+addToggle(pVis, "Nome", function() return CFG.nome end, function(v) CFG.nome = v end)
+addToggle(pVis, "Distância", function() return CFG.dist end, function(v) CFG.dist = v end)
+addToggle(pVis, "Barra de vida", function() return CFG.vida end, function(v) CFG.vida = v end)
+addToggle(pVis, "Vida numérica", function() return CFG.hpText end, function(v) CFG.hpText = v end)
+addToggle(pVis, "Esqueleto", function() return CFG.skel end, function(v) CFG.skel = v end)
+addToggle(pVis, "Tracer", function() return CFG.tracer end, function(v) CFG.tracer = v end)
+addToggle(pVis, "Chams", function() return CFG.chams end, function(v) CFG.chams = v end)
+addToggle(pVis, "Ignorar time", function() return CFG.espTeam end, function(v) CFG.espTeam = v end)
+addToggle(pVis, "Cor do time", function() return CFG.teamColor end, function(v) CFG.teamColor = v end)
+addCycle(pVis, "Qualidade", {"Alta", "Média", "Baixa"}, function() return CFG.quality end, function(v) CFG.quality = v end)
+addCycle(pVis, "Cor", COLOR_NAMES, function() return CFG.colorIdx end, function(v) CFG.colorIdx = v; CFG.rainbow = false end)
+addToggle(pVis, "Arco-íris", function() return CFG.rainbow end, function(v) CFG.rainbow = v end)
+addSlider(pVis, "Distância ESP", 100, 3000, 50, function() return CFG.espMax end, function(v) CFG.espMax = v end, function(v) return mfloor(v) .. "m" end)
+
+---------------------------------------------------------------- PÁGINA CONFIG
+section(pCfg, "ATALHOS")
+if not isMobile then
+    addKeyRow(pCfg, "Ligar/desligar ESP", function() return CFG.espKey end, function(k) CFG.espKey = k end)
+    addKeyRow(pCfg, "Trocar método", function() return CFG.methodKey end, function(k) CFG.methodKey = k end)
+    addKeyRow(pCfg, "Panic (desliga tudo)", function() return CFG.panicKey end, function(k) CFG.panicKey = k end)
+end
+
+section(pCfg, "TELA")
+local btnSync = addToggle(pCfg, "Mostrar botões", function() return CFG.showBtns end, function(v) CFG.showBtns = v; if updateAimBtn then updateAimBtn() end end)
+addToggle(pCfg, "Watermark", function() return CFG.watermark end, function(v) CFG.watermark = v; watermark.Visible = v end)
+addSlider(pCfg, "Tamanho do botão", 52, 110, 2, function() return CFG.btnSize end, function(v) CFG.btnSize = v; if updateAimBtn then updateAimBtn() end end, function(v) return mfloor(v) .. "px" end)
+addSlider(pCfg, "Opacidade", 0.3, 1, 0.05, function() return CFG.opacity end, function(v) CFG.opacity = v; panel.BackgroundTransparency = 1 - v end, function(v) return mfloor(v * 100) .. "%" end)
+
+section(pCfg, "CONFIG")
+local function snapshot()
+    local o = {}
+    for k, v in pairs(CFG) do o[k] = v end
+    o.aimKey = CFG.aimKey and CFG.aimKey.Name or nil
+    o.espKey = CFG.espKey and CFG.espKey.Name or nil
+    o.methodKey = CFG.methodKey and CFG.methodKey.Name or nil
+    o.panicKey = CFG.panicKey and CFG.panicKey.Name or nil
+    return o
+end
+addButton(pCfg, "SALVAR CONFIG", function()
+    if not canFile then return notify("executor sem writefile") end
+    local ok = pcall(writefile, "sfx7_cfg.json", HS:JSONEncode(snapshot()))
+    notify(ok and "config salva" or "falha ao salvar")
+end, BG2, ACCENT)
+addButton(pCfg, "CARREGAR CONFIG", function()
+    if not canFile then return notify("executor sem readfile") end
+    local ok, data = pcall(readfile, "sfx7_cfg.json")
+    if not ok or not data then return notify("sem config salva") end
+    local ok2, tbl = pcall(function() return HS:JSONDecode(data) end)
+    if not ok2 or type(tbl) ~= "table" then return end
+    for k, v in pairs(tbl) do
+        if k == "aimKey" or k == "espKey" or k == "methodKey" or k == "panicKey" then
+            local e = Enum.KeyCode[v]; if e then CFG[k] = e end
+        elseif CFG[k] ~= nil and type(v) == type(CFG[k]) then
+            CFG[k] = v
+        end
+    end
+    renderIgnore(); espSync(); aimSync(); btnSync()
+    panel.BackgroundTransparency = 1 - CFG.opacity
+    watermark.Visible = CFG.watermark
+    notify("config carregada")
+end, BG2, ACCENT)
+addButton(pCfg, "RESET", function()
+    CFG.ignore = {}; CFG.aim = false
+    clearTarget(); restoreCam(); renderIgnore(); espSync(); aimSync(); btnSync()
+    notify("reset")
+end, BG2, TXT)
+local unloadBtn = addButton(pCfg, "UNLOAD", function() end, Color3.fromRGB(46,20,22), RED)
+
+---------------------------------------------------------------- FPS / STATS
+local acc, frames = 0, 0
+on(RunService.RenderStepped, safe(function(dt)
+    acc += dt; frames += 1
+    if acc >= 0.5 then
+        local f = mfloor(frames / acc + 0.5)
+        lowFps = f < 28
+        fpsLabel.Text = f .. " FPS"
+        local col = f >= 50 and ACCENT or (f >= 28 and Color3.fromRGB(255,200,0) or RED)
+        fpsLabel.TextColor3 = col; dot.BackgroundColor3 = col
+        local ok, ping = pcall(function() return lp:GetNetworkPing() end)
+        statLabel.Text = "ping " .. (ok and mfloor(ping * 1000) or 0) .. "ms • " .. #Players:GetPlayers() .. " plr"
+        watermark.Text = string.format("sfx7 v8.2 | %d fps | %d ms | %d players", f, ok and mfloor(ping * 1000) or 0, #Players:GetPlayers())
+        acc, frames = 0, 0
+    end
+end))
+
+---------------------------------------------------------------- INPUT / DRAG
+local dragging, dragStart, startPos2
+dragZone.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        dragging = true; dragStart = i.Position; startPos2 = panel.Position
+    end
+end)
+on(UIS.InputChanged, safe(function(i)
+    if sliderDrag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+        sliderDrag.update(i)
+    end
+    if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+        local d = i.Position - dragStart
+        panel.Position = UDim2.fromOffset(startPos2.X.Offset + d.X, startPos2.Y.Offset + d.Y)
+    end
+end))
+on(UIS.InputChanged, safe(function(i)
+    if i.UserInputType ~= Enum.UserInputType.Touch then return end
+    if i.UserInputState ~= Enum.UserInputState.Change then return end
+    local c = cam()
+    if not c or c.CameraType ~= Enum.CameraType.Scriptable then return end
+    freeYaw -= i.Delta.X * 0.4
+    freePitch = mclamp(freePitch - i.Delta.Y * 0.4, -90, 90)
+end))
+on(UIS.InputEnded, safe(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+        if sliderDrag then sliderDrag = nil end
+        for _, pg in pairs(pages) do pg.ScrollingEnabled = true end
+    end
+    if aimInput and i == aimInput then
+        aimInput = nil
+        if not CFG.aimToggle then aimHeld = false end
+    end
+end))
+
+local minimized = false
+minBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    panel.Size = minimized and UDim2.fromOffset(222, 52) or UDim2.fromOffset(222, 372)
+    tabBar.Visible = not minimized; footer.Visible = not minimized
+    for _, pg in pairs(pages) do pg.Visible = (not minimized) and pg == pages[1] end
+    minBtn.Text = minimized and "+" or "–"
+end)
+
+local function floaty(b)
+    local drag, startPos, basePos
+    b.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+            drag = true; startPos = i.Position
+            basePos = Vector2.new(b.Position.X.Offset, b.Position.Y.Offset)
+        end
+    end)
+    on(UIS.InputChanged, safe(function(i)
+        if drag and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
+            local d = i.Position - startPos
+            b.Position = UDim2.new(1, basePos.X + d.X, 1, basePos.Y + d.Y)
+        end
+    end))
+    on(UIS.InputEnded, safe(function(i)
+        if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then drag = false end
+    end))
+end
+
+aimBtn = Instance.new("TextButton")
+aimBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+aimBtn.Position = UDim2.new(1, -60, 1, -120)
+aimBtn.BackgroundColor3 = ACCENT; aimBtn.BackgroundTransparency = 0.18
+aimBtn.BorderSizePixel = 0; aimBtn.Text = "MIRAR"
+aimBtn.Font = Enum.Font.GothamBold; aimBtn.TextSize = 12
+aimBtn.TextColor3 = Color3.fromRGB(6, 20, 15); aimBtn.AutoButtonColor = false; aimBtn.Parent = gui
+round(aimBtn, 999); stroke(aimBtn, ACCENT2, 1, 0.5)
+floaty(aimBtn)
+
+updateAimBtn = function()
+    if not aimBtn then return end
+    local s = CFG.btnSize
+    aimBtn.Size = UDim2.fromOffset(s, s)
+    aimBtn.Visible = CFG.showBtns
+    aimBtn.Text = CFG.aim and "MIRANDO" or "MIRAR"
+    aimBtn.BackgroundTransparency = CFG.aim and 0.05 or 0.18
+end
+updateAimBtn()
+
+aimBtn.InputBegan:Connect(safe(function(i)
+    if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+        aimInput = i
+        if CFG.aimToggle then setAim(not CFG.aim); aimSync() else aimHeld = true end
+    end
+end))
+aimBtn.InputEnded:Connect(safe(function(i)
+    if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+        if not CFG.aimToggle then aimHeld = false end
+        if aimInput == i then aimInput = nil end
+    end
+end))
+
+on(UIS.InputBegan, safe(function(k, gp)
+    if captureKey then
+        captureKey = false
+        local e = keyRows[1]
+        if e then
+            e.kb.Text = "DEFINIR"
+            if k.KeyCode ~= Enum.KeyCode.Unknown then e.set(k.KeyCode); e.kl.Text = k.KeyCode.Name
+            else e.kl.Text = e.get() and e.get().Name or "—" end
+        end
+        return
+    end
+    if gp then return end
+    if CFG.espKey and k.KeyCode == CFG.espKey then CFG.esp = not CFG.esp; if not CFG.esp then clearAll() end; espSync() end
+    if CFG.methodKey and k.KeyCode == CFG.methodKey then
+        CFG.aimMethod = CFG.aimMethod % 3 + 1
+        if CFG.aimMethod == 2 and not hasMouseMove then CFG.aimMethod = 3 end
+        if CFG.aimMethod ~= 3 then restoreCam() end
+        notify("método: " .. (CFG.aimMethod == 1 and "câmera" or CFG.aimMethod == 2 and "mouse" or "forçar"))
+    end
+    if CFG.aimKey and k.KeyCode == CFG.aimKey then
+        if CFG.aimToggle then setAim(not CFG.aim); aimSync() else aimHeld = true end
+    end
+    if CFG.panicKey and k.KeyCode == CFG.panicKey then
+        setAim(false); aimSync(); CFG.esp = false; clearAll(); espSync()
+        notify("panic: tudo desligado")
+    end
+end))
+on(UIS.InputEnded, safe(function(k)
+    if not CFG.aimToggle and CFG.aimKey and k.KeyCode == CFG.aimKey then aimHeld = false end
+end))
+
+---------------------------------------------------------------- UNLOAD
+local function unloadAll()
+    dead = true
+    pcall(function() RunService:UnbindFromRenderStep(bindName) end)
+    clearAll(); clearTarget(); restoreCam()
+    if fovCircle then pcall(function() fovCircle:Remove() end) end
+    if aimLine then pcall(function() aimLine:Remove() end) end
+    pcall(function() gui:Destroy() end)
+end
+clsBtn.MouseButton1Click:Connect(unloadAll)
+if unloadBtn then unloadBtn.MouseButton1Click:Connect(unloadAll) end
+renderIgnore()
+notify("sfx7 v8.2 carregado")
