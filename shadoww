@@ -497,7 +497,7 @@ local function weaponOk()
     local ok = ch ~= nil and ch:FindFirstChildWhichIsA("Tool") ~= nil
     if not ok and CFG.aim and notify and os.clock() - lastBlockedNotify > 1.5 then
         lastBlockedNotify = os.clock()
-        notify("sem arma na mão")
+        
     end
     return ok
 end
@@ -856,7 +856,7 @@ chip.Parent = dragZone; round(chip, 4)
 
 local t2 = Instance.new("TextLabel")
 t2.Size = UDim2.new(1, 0, 0, 14); t2.Position = UDim2.fromOffset(12, 27)
-t2.BackgroundTransparency = 1; t2.Text = "ESP • Aimbot humanizado"
+t2.BackgroundTransparency = 1; t2.Text = "ESP • Aimbot"
 t2.Font = Enum.Font.Gotham; t2.TextSize = 9; t2.TextColor3 = DIM
 t2.TextXAlignment = Enum.TextXAlignment.Left; t2.Parent = dragZone
 
